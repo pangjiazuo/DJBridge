@@ -1,0 +1,22 @@
+PRODUCT_NAME = DJBridge
+PRODUCT_BUNDLE_IDENTIFIER = org.djbridge.mobile
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_CFBundleDisplayName = DJBridge
+INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = 连接 DJBridge，读取电源状态、控制端口并执行自动化。
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SUPPORTS_MACCATALYST = NO
+TARGETED_DEVICE_FAMILY = 1
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+MARKETING_VERSION = 1.9.1
+CURRENT_PROJECT_VERSION = 13
+SWIFT_VERSION = 5.0
+SWIFT_OBJC_BRIDGING_HEADER = Account/PBClient.h
+CLANG_ENABLE_OBJC_ARC = YES
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
+
+INFOPLIST_FILE = Bluetooth.plist

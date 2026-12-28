@@ -1,0 +1,31 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 77;
+ objects = {
+  B20000000000000000000001 = {isa = PBXFileReference; lastKnownFileType=wrapper.xcframework; path=Python.xcframework; sourceTree="<group>";};
+  B20000000000000000000002 = {isa = PBXBuildFile; fileRef=B20000000000000000000001;};
+  B20000000000000000000003 = {isa = PBXBuildFile; fileRef=B20000000000000000000001; settings={ATTRIBUTES=(CodeSignOnCopy, RemoveHeadersOnCopy,);};};
+  B20000000000000000000004 = {isa = PBXCopyFilesBuildPhase; buildActionMask=2147483647; dstPath=""; dstSubfolderSpec=10; files=(B20000000000000000000003,); name="Embed Frameworks"; runOnlyForDeploymentPostprocessing=0;};
+  B20000000000000000000005 = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate=1; buildActionMask=2147483647; files=(); inputPaths=(); name="Bundle account client"; outputPaths=(); runOnlyForDeploymentPostprocessing=0; shellPath=/bin/bash; shellScript="bash Account/embed.sh";};
+
+  A10000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2700; TargetAttributes = {A10000000000000000000002 = {CreatedOnToolsVersion = 27.3; ProvisioningStyle = Automatic;};};}; buildConfigurationList = A1000000000000000000000B; compatibilityVersion = "Xcode 16.0"; developmentRegion = zh-Hans; hasScannedForEncodings = 0; knownRegions = (en,Base,"zh-Hans",); mainGroup = A10000000000000000000003; productRefGroup = A10000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000002,);};
+  A10000000000000000000002 = {isa = PBXNativeTarget; buildConfigurationList = A1000000000000000000000C; buildPhases = (A10000000000000000000008,A10000000000000000000009,A1000000000000000000000A,B20000000000000000000004,B20000000000000000000005,); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (A10000000000000000000006,); name = DJBridge; productName = DJBridge; productReference = A10000000000000000000005; productType = "com.apple.product-type.application";};
+  A10000000000000000000003 = {isa = PBXGroup; children=(B20000000000000000000001,A10000000000000000000006,A10000000000000000000007,A10000000000000000000004,); sourceTree="<group>";};
+  A10000000000000000000004 = {isa = PBXGroup; children=(A10000000000000000000005,); name=Products; sourceTree="<group>";};
+  A10000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DJBridge.app; sourceTree = BUILT_PRODUCTS_DIR;};
+  A10000000000000000000006 = {isa = PBXFileSystemSynchronizedRootGroup; path = DJBridge; sourceTree = "<group>";};
+  A10000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>";};
+  A10000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+  A10000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (B20000000000000000000002,); runOnlyForDeploymentPostprocessing = 0;};
+  A1000000000000000000000A = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+  A1000000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (A1000000000000000000000D,A1000000000000000000000E,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+  A1000000000000000000000C = {isa = XCConfigurationList; buildConfigurations = (A1000000000000000000000F,A10000000000000000000010,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+  A1000000000000000000000D = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; ONLY_ACTIVE_ARCH = YES;}; name=Debug;};
+  A1000000000000000000000E = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; CLANG_ENABLE_MODULES = YES; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O";}; name=Release;};
+  A1000000000000000000000F = {isa = XCBuildConfiguration; baseConfigurationReference = A10000000000000000000007; buildSettings = {}; name=Debug;};
+  A10000000000000000000010 = {isa = XCBuildConfiguration; baseConfigurationReference = A10000000000000000000007; buildSettings = {}; name=Release;};
+ };
+ rootObject = A10000000000000000000001;
+}

@@ -1,0 +1,4 @@
+# Name,Type,SubType,Offset,Size,Flags
+factory,app,factory,0x10000,0x200000,
+nvs,data,nvs,0x380000,0x6000,
+phy_init,data,phy,0x386000,0x1000,

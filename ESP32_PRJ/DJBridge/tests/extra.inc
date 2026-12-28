@@ -1,0 +1,120 @@
+static void test_djbridge(void) {
+    uint8_t ad[] = {5, 0xff, 0xaa, 8, 0x97, 0};
+    const uint8_t models[] = {0x91, 0x97, 0x98, 0x94, 0x9e};
+    for (unsigned j = 0; j < sizeof models; j++) {
+        ad[4] = models[j];
+        assert(power_model(ad, sizeof ad) == models[j]);
+    }
+    ad[4] = 0x88;
+    assert(!power_model(ad, sizeof ad));
+    const uint8_t kinds[] = {2, 5, 6, 7};
+    for (unsigned j = 0; j < sizeof kinds; j++) {
+        uint8_t kind = kinds[j], p[] = {13, 0, 3, 0, kind, 0, 2};
+        login();
+        get_reply(13, p, sizeof p);
+        rules_reply(false, false);
+        assert(port_eligible(&s.cap, kind) == (kind == 2 || kind == 7));
+        login();
+        get_reply(13, p, sizeof p);
+        rules_reply(true, false);
+        session_set(&s, kind, 0, true, now);
+        get_reply(13, p, sizeof p);
+        rules_reply(true, false);
+        assert(writes == 1 && s.phase == SETTING);
+        ack(0);
+        p[6] = 1;
+        get_reply(13, p, sizeof p);
+        assert(confirms == 1 && s.phase == IDLE);
+    }
+    offered();
+    uint8_t alarm[] = {1, 1, 5};
+    assert(session_details(&s, 8, 2, now));
+    get_reply(33, alarm, sizeof alarm);
+    assert(s.phase == CFG_WRITE && writes == 1 && sent_set[31] == 1 && sent_set[32] == 2 &&
+           sent_set[33] == 5);
+    uint8_t answer[] = {33, 16, 4, 0, 0, 0, 0, 0, 14, 16, 4, 0, 0, 0, 0, 0};
+    reply(0x63, answer, sizeof answer);
+    assert(s.phase == CFG_CHECK);
+    get_reply(33, alarm, sizeof alarm);
+    assert(s.phase == CFG_WAIT && writes == 1);
+    now += 1200;
+    session_tick(&s, now);
+    alarm[1] = 2;
+    get_reply(33, alarm, sizeof alarm);
+    assert(s.phase == IDLE && writes == 1);
+    offered();
+    uint8_t limits[] = {100, 0, 0, 0, 50, 0, 0, 0, 90, 0, 0, 0,
+                        30,  0, 0, 0, 0,  0, 0, 0, 10, 0, 0, 0};
+    assert(session_details(&s, 1, 105, now));
+    get_reply(5, limits, sizeof limits);
+    assert(writes == 0 && s.phase == IDLE);
+    assert(session_details(&s, 1, 80, now));
+    get_reply(5, limits, sizeof limits);
+    assert(writes == 1 && sent_set[39] == 80);
+    offered();
+    uint8_t acc[69] = {10, 16, 65, 0, 5, 1, 3, 2, 2};
+    assert(session_details(&s, 350010, 1, now));
+    get_reply(10, acc, sizeof acc);
+    assert(!writes && s.phase == IDLE);
+    now = 50;
+    s.attachment_time = 40;
+    s.attachment_count = 1;
+    s.attachments[0][0] = 5;
+    s.attachments[0][1] = 1;
+    s.attachments[0][2] = 3;
+    assert(session_details(&s, 350010, 1, now));
+    get_reply(10, acc, sizeof acc);
+    assert(writes == 1 && s.phase == CFG_WRITE);
+    offered();
+    uint8_t body[96] = {0};
+    body[6] = 16;
+    uint8_t flags[] = {14,  16,  14,  0,   12,  0,   '1', 'e', '0',
+                       '0', '8', '0', '0', '1', '0', '0', '0', '0'};
+    memcpy(body + 20, flags, sizeof flags);
+    uint8_t lamp[] = {27, 16, 4, 0, 1, 100, 10, 20};
+    memcpy(body + 38, lamp, sizeof lamp);
+    assert(session_details(&s, 6, 42, now));
+    reply(0x60, body, 46);
+    assert(writes == 1 && s.phase == CFG_WRITE && sent_set[31] == 2 && sent_set[34] == 42);
+    offered();
+    session_job(&s, LIGHT_ACTION, 0, true, now);
+    reply(0x60, body, 46);
+    assert(writes == 1 && s.phase == CFG_WRITE && sent_set[31] == 2 && sent_set[34] == 20);
+    uint8_t ok[] = {27, 16, 4, 0, 0, 0, 0, 0, 14, 16, 4, 0, 0, 0, 0, 0};
+    reply(0x63, ok, sizeof ok);
+    assert(!s.goal_verified && s.phase == CFG_CHECK);
+    reply(0x60, body, 46);
+    assert(!s.goal_verified && s.phase == CFG_WAIT);
+    session_tick(&s, s.deadline);
+    body[42] = 2;
+    reply(0x60, body, 46);
+    assert(s.goal_verified && s.phase == IDLE);
+    session_job(&s, LIGHT_ACTION, 0, true, now);
+    reply(0x60, body, 46);
+    assert(s.goal_verified && s.phase == IDLE && writes == 1);
+    session_job(&s, LIGHT_ACTION, 0, false, now);
+    reply(0x60, body, 46);
+    assert(!s.goal_verified && s.phase == CFG_WRITE && sent_set[31] == 1);
+    session_tick(&s, s.deadline);
+    assert(!s.goal_verified && s.phase == CFG_CHECK);
+    body[42] = 1;
+    reply(0x60, body, 46);
+    assert(s.goal_verified && s.phase == IDLE);
+    offered();
+    session_job(&s, LIGHT_ACTION, 0, true, now);
+    reply(0x60, body, 38);
+    assert(!writes && !s.goal_verified && s.phase == IDLE);
+    puts("PASS lamp off/on, missing capability, delayed readback, lost ACK, no duplicate SET");
+    offered();
+    uint8_t speed[] = {30, 16, 20, 0,  31, 16, 6, 0,   0, 244, 1, 0,
+                       0,  1,  31, 16, 6,  0,  1, 232, 3, 0,   0, 2};
+    memcpy(body + 38, speed, sizeof speed);
+    assert(session_details(&s, 7, 600, now));
+    reply(0x60, body, 62);
+    assert(!writes);
+    assert(session_details(&s, 7, 1000, now));
+    reply(0x60, body, 62);
+    assert(writes == 1 && sent_set[40] == 2 && sent_set[50] == 1);
+    puts("PASS model filters, AC, SDC, Lite, car, charger presence, alarm, delayed config "
+         "readback, limits, light, recharge power");
+}
