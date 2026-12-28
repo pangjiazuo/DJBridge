@@ -47,6 +47,12 @@ class Bridge(val context: Context) : Host {
     override val alertFailures
         get() = settings["alerts"] == true
 
+    var joining by mutableStateOf(false)
+        private set
+    var releasing by mutableStateOf(false)
+        private set
+    var supportsPairing by mutableStateOf(false)
+    private val releaseTimeout = Runnable { if (releasing) stop("解绑未确认，请重连后核对。") }
     var paired by mutableStateOf(identity.boardName)
     var session by mutableStateOf<Session?>(null)
     var scanning by mutableStateOf(false)
@@ -137,7 +143,7 @@ class Bridge(val context: Context) : Host {
     }
 
     override fun send(command: String) {
-        if (!preview && session != null) ble.send(command)
+        if (!preview && !releasing && session != null) ble.send(command)
     }
 
     fun cached(): List<Rule> =
@@ -233,6 +239,7 @@ class Bridge(val context: Context) : Host {
         scanning = false
         notice =
             if (nearby.isEmpty()) "未找到 DJBridge。"
+            else if (paired == null) "靠近小板，选择设备并点「绑定」。"
             else if (nearby.values.none { it.matched }) "未发现已绑定的 DJBridge。" else ""
         event("蓝牙", "搜索结束，设备数 ${nearby.size}")
     }
@@ -250,9 +257,46 @@ class Bridge(val context: Context) : Host {
         nearby[item.address] = item
     }
 
-    fun connect(item: Nearby, restore: Boolean = false) {
-        if (session != null || !item.matched || preview) return
-        val name = paired ?: return
+    fun completeBinding(key: ByteArray) {
+        check(joining && paired == null)
+        val name = requireNotNull(session).name
+        identity.enroll(name, key)
+        paired = name
+        joining = false
+        event("DJBridge", "蓝牙绑定成功")
+        message("已绑定 $name")
+    }
+
+    fun releaseBoard() {
+        if (session?.boardConnected != true || !supportsPairing || preview || releasing) return
+        manual = true
+        releasing = true
+        handler.postDelayed(releaseTimeout, 8000)
+        ble.send("release-phone")
+    }
+
+    fun completeRelease() {
+        if (!releasing) return
+        disconnect()
+        clearLocal()
+    }
+
+    fun clearLocal() {
+        if (session != null || preview) return
+        endScan()
+        observeBoard(context, read("address"), false)
+        if (!identity.clearBoard()) return message("清除失败，请重试。")
+        paired = null
+        nearby.clear()
+        notice = ""
+        message("已移除手机绑定记录。")
+    }
+
+    fun connect(item: Nearby, restore: Boolean = false, enroll: Boolean = false) {
+        if (session != null || preview || (!enroll && !item.matched)) return
+        if (enroll && (restore || paired != null || item.matched || !item.name.matches(boardPattern))) return
+        val name = if (enroll) item.name else paired ?: return
+        joining = enroll
         endScan()
         manual = false
         address = item.address
@@ -303,6 +347,10 @@ class Bridge(val context: Context) : Host {
                     }
                     .getOrDefault(false)
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(releaseTimeout)
+        joining = false
+        releasing = false
+        supportsPairing = false
         endScan()
         ble.close()
         session = null

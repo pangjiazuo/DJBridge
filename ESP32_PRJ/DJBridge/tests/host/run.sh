@@ -9,3 +9,9 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I tests/host -I 
 "$dir/test" save "$dir/state"
 if LC_ALL=C grep -Fq 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$dir/state"; then exit 1;fi
 "$dir/test" load "$dir/state"
+if command -v swiftc >/dev/null && [ "$(uname)" = Darwin ]; then
+    ios="../../iOS_PRJ/DJBridge"
+    trap 'rm -f "$dir/test" "$dir/state" "$dir/pair-test"; rmdir "$dir"' EXIT
+    swiftc "$ios/DJBridge/Channel.swift" "$ios/Tests/PairingCheck.swift" -o "$dir/pair-test"
+    "$dir/pair-test" "$dir/test"
+fi

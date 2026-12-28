@@ -25,21 +25,36 @@ fun Home(activity: MainActivity, b: Bridge, s: Session?, go: (Page) -> Unit) {
         return
     }
     if (s == null || !s.boardConnected) {
+        var candidate by remember { mutableStateOf<Nearby?>(null) }
+        candidate?.let { item ->
+            Confirm(
+                "绑定 ${item.name}？",
+                "请核对小板名称，把手机靠近小板。绑定后只有这部手机可以连接。",
+                "绑定",
+                dismiss = { candidate = null },
+            ) {
+                candidate = null
+                b.connect(item, enroll = true)
+            }
+        }
         Group("DJBridge", b.notice) {
-            if (s != null) Loading("${s.name}　正在连接…")
+            if (s != null) Loading(if (b.joining) "正在绑定 ${s.name}…" else "${s.name}　正在连接…")
             else {
                 b.nearby.values
                     .sortedByDescending { it.dbm }
                     .forEach { item ->
-                        Cell(click = if (item.matched) ({ b.connect(item) }) else null) {
+                        val canBind = b.paired == null && item.name.matches(boardPattern)
+                        Cell(item.matched || canBind, {
+                            if (item.matched) b.connect(item) else if (canBind) candidate = item
+                        }) {
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, fontSize = 16.sp)
                                 if (item.dbm in -127..-1)
                                     Text("${item.dbm} dBm", color = secondary, fontSize = 13.sp)
                             }
                             Text(
-                                if (item.matched) "连接" else "未绑定",
-                                color = if (item.matched) blue else secondary,
+                                if (item.matched) "连接" else if (canBind) "绑定" else "未绑定",
+                                color = if (item.matched || canBind) blue else secondary,
                             )
                         }
                         DividerLine()
@@ -65,7 +80,7 @@ fun Home(activity: MainActivity, b: Bridge, s: Session?, go: (Page) -> Unit) {
             }
         }
         if (s == null && b.paired == null) {
-            Group(footer = "首次使用时，请通过 USB 将这部手机与 DJBridge 绑定。") { Label("绑定手机") { go(Page.PAIR) } }
+            Foot("小板通电后 2 分钟内，在这里点「绑定」。请使用 1.1 或更新的固件。")
         }
         return
     }

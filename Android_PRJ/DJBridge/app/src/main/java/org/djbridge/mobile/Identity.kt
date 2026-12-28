@@ -156,12 +156,20 @@ class Identity(context: Context, scope: String = "") {
         check(store.edit().putString("board", name).putString("peer", seal("peer", raw)).commit())
     }
 
+    // Keep the phone key so the same owner can recover after an interrupted bind.
+    fun clearBoard(): Boolean {
+        val edit = store.edit()
+        store.all.keys.filterNot { it == "private" || it == "public" }.forEach { edit.remove(it) }
+        return edit.commit()
+    }
+
     fun channel(
         challenge: ByteArray,
         random: ByteArray = ByteArray(16).also { SecureRandom().nextBytes(it) },
         phone: Boolean = true,
+        candidate: ByteArray? = null,
     ): Channel {
-        val secret = agree(requireNotNull(open("peer")))
+        val secret = agree(candidate ?: requireNotNull(open("peer")))
         return try {
             Channel(secret, challenge, random, phone)
         } finally {

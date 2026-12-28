@@ -1,20 +1,15 @@
 package org.djbridge.mobile
 
 import android.Manifest.permission.*
-import android.app.PendingIntent
 import android.content.*
 import android.content.pm.PackageManager
-import android.hardware.usb.*
 import android.os.*
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
     private val bridge
@@ -45,72 +40,6 @@ class MainActivity : ComponentActivity() {
 
     private val notifyPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    private val usbAction
-        get() = "$packageName.USB_PERMISSION"
-
-    private val usb
-        get() = getSystemService(UsbManager::class.java)
-
-    private val grant =
-        object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action != usbAction) return
-                val device = UsbPairing.find(usb)
-                if (!awaitingUsb) return
-                awaitingUsb = false
-                if (device != null && usb.hasPermission(device)) bindDevice(device)
-                else bridge.message("未获得 USB 授权。")
-            }
-        }
-    private var awaitingUsb = false
-    var enrolling by mutableStateOf(false)
-
-    fun bindBoard() {
-        if (bridge.session != null || enrolling) return
-        bridge.endScan()
-        val device =
-            UsbPairing.find(usb)
-                ?: return bridge.message("请使用支持数据传输的 USB 线连接一块 ESP32-C3，确认手机已开启 OTG。")
-        if (usb.hasPermission(device)) bindDevice(device)
-        else {
-            awaitingUsb = true
-            runCatching {
-                    usb.requestPermission(
-                        device,
-                        PendingIntent.getBroadcast(
-                            this,
-                            2,
-                            Intent(usbAction).setPackage(packageName),
-                            PendingIntent.FLAG_IMMUTABLE,
-                        ),
-                    )
-                }
-                .onFailure {
-                    awaitingUsb = false
-                    bridge.message("无法请求 USB 访问权限。")
-                }
-        }
-    }
-
-    private fun bindDevice(device: UsbDevice) {
-        if (bridge.session != null || enrolling) return
-        enrolling = true
-        lifecycleScope.launch {
-            try {
-                val name =
-                    withContext(Dispatchers.IO) { UsbPairing.bind(usb, device, bridge.identity) }
-                bridge.paired = name
-                bridge.message("已绑定 $name，请保持电源供电并搜索 DJBridge。")
-                bridge.event("DJBridge", "手机绑定完成")
-            } catch (e: UsbPairing.Issue) {
-                bridge.message(e.detail)
-            } catch (_: Exception) {
-                bridge.message("绑定未完成，请检查 USB 连接、固件和手机解锁状态。")
-            } finally {
-                enrolling = false
-            }
-        }
-    }
 
     fun share(content: String, board: Boolean = false) {
         try {
@@ -136,12 +65,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        ContextCompat.registerReceiver(
-            this,
-            grant,
-            IntentFilter(usbAction),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
         if (
             BuildConfig.DEBUG &&
                 Build.MODEL.contains("sdk", true) &&
@@ -191,10 +114,5 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         bridge.background()
         super.onStop()
-    }
-
-    override fun onDestroy() {
-        unregisterReceiver(grant)
-        super.onDestroy()
     }
 }

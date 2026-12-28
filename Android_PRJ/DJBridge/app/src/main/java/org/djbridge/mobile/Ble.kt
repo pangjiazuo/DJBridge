@@ -26,6 +26,7 @@ class Ble(private val context: Context, private val owner: Bridge) {
     private var gatt: BluetoothGatt? = null
     private var tx: BluetoothGattCharacteristic? = null
     private var channel: Channel? = null
+    private var offer: PairOffer? = null
     private var lines = Lines()
     private var mtu = 23
     private var writing = false
@@ -86,6 +87,7 @@ class Ble(private val context: Context, private val owner: Bridge) {
         gatt = null
         tx = null
         channel = null
+        offer = null
         lines = Lines()
         mtu = 23
         queue.clear()
@@ -96,7 +98,11 @@ class Ble(private val context: Context, private val owner: Bridge) {
 
     fun send(cmd: String) {
         try {
-            val bytes = requireNotNull(channel).encode(cmd.toByteArray())
+            val active = requireNotNull(channel)
+            val bytes = if (offer != null) {
+                check(cmd == "hello")
+                PairOffer.request(owner.identity.publicBytes(), active)
+            } else active.encode(cmd.toByteArray())
             require(bytes.size <= minOf(165, mtu - 3) && queue.size < 32)
             queue.addLast(bytes)
             pump()
@@ -147,6 +153,18 @@ class Ble(private val context: Context, private val owner: Bridge) {
         status: Int,
     ) =
         runOnMain(g) {
+            if (c.uuid == uuid(4)) {
+                check(owner.joining && channel == null && offer == null && status == 0)
+                val candidate = PairOffer.parse(data)
+                if (candidate.expired) {
+                    owner.stop("绑定时间已过，请重新给小板通电，2 分钟内完成绑定。")
+                    return@runOnMain
+                }
+                offer = candidate
+                val banner = requireNotNull(g.getService(service)?.getCharacteristic(uuid(3)))
+                check(g.readCharacteristic(banner))
+                return@runOnMain
+            }
             check(
                 status == 0 &&
                     c.uuid == uuid(3) &&
@@ -154,7 +172,8 @@ class Ble(private val context: Context, private val owner: Bridge) {
                     data.size == 20 &&
                     data.copyOfRange(0, 4).decodeToString() == "MB/2"
             )
-            channel = owner.identity.channel(data.copyOfRange(4, 20))
+            check(owner.joining == (offer != null))
+            channel = owner.identity.channel(data.copyOfRange(4, 20), candidate = offer?.key)
             check(g.setCharacteristicNotification(c, true))
             val desc = requireNotNull(c.getDescriptor(cccd))
             val enable = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
@@ -172,7 +191,14 @@ class Ble(private val context: Context, private val owner: Bridge) {
             val decrypted = requireNotNull(channel).decode(data)
             for (line in lines.ingest(decrypted)) {
                 if (gatt !== g) break
-                owner.session?.receive(line)
+                val pending = offer
+                if (pending != null) {
+                    check(line == "PAIRED" && owner.joining)
+                    owner.completeBinding(pending.key)
+                    offer = null
+                } else if (line == "PHONE RELEASED" && owner.releasing) {
+                    owner.completeRelease()
+                } else if (!owner.releasing) owner.session?.receive(line)
             }
         }
 
@@ -182,7 +208,12 @@ class Ble(private val context: Context, private val owner: Bridge) {
                 runOnMain(g) {
                     if (status != 0 || state == BluetoothProfile.STATE_DISCONNECTED) {
                         owner.event("蓝牙", "连接断开，状态码 $status")
-                        owner.stop("DJBridge 已断开。", true)
+                        when {
+                            owner.releasing -> owner.stop("未收到解绑确认，请重新连接后核对。")
+                            offer?.claimed == true -> owner.stop("小板已绑定其他手机，请用原手机解除绑定。")
+                            owner.joining -> owner.stop("绑定失败，请将手机靠近小板后重试。")
+                            else -> owner.stop("DJBridge 已断开。", true)
+                        }
                     } else if (state == BluetoothProfile.STATE_CONNECTED) {
                         main.removeCallbacks(timeout)
                         main.postDelayed(timeout, 15000)
@@ -209,7 +240,14 @@ class Ble(private val context: Context, private val owner: Bridge) {
                     check(w.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
                     check(r.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
                     tx = w
-                    check(g.readCharacteristic(r))
+                    val pairing = s.getCharacteristic(uuid(4))
+                    owner.supportsPairing = pairing != null
+                    when {
+                        !owner.joining -> check(g.readCharacteristic(r))
+                        pairing == null -> owner.stop("请先将 ESP32-C3 固件升级到 1.1 或更高版本。")
+                        mtu < 109 -> owner.stop("当前蓝牙传输长度不足，请重连。")
+                        else -> check(g.readCharacteristic(pairing))
+                    }
                 }
 
             @Deprecated("API < 33")

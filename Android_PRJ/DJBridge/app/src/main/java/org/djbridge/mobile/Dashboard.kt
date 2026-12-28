@@ -186,7 +186,7 @@ fun Dashboard(activity: MainActivity, b: Bridge) = Theme {
                             Page.SETTINGS -> Settings(b, s, ::navigate)
                             Page.RULES ->
                                 Automations(b, s, { navigate(Page.HOME) }) { editing = it }
-                            Page.PAIR -> Pairing(activity, b)
+                            Page.PAIR -> Pairing(b) { navigate(Page.HOME) }
                             Page.HISTORY -> History(engine)
                             Page.NETWORK -> if (s != null) Network(s, b.preview)
                             Page.DETAILS -> if (s != null) Details(b, s)

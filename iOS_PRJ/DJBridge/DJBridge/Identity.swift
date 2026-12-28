@@ -10,8 +10,23 @@ struct BridgeIdentity {
   let name: String
   enum Failure: Error { case noBoard }
 
+  static let boardAccount = "PowerBridge-v2.board"
+  var publicKey: Data { key.publicKey.x963Representation }
+
   init() throws {
-    let documents = URL.documentsDirectory
+    guard let record = Vault.get(Self.boardAccount) else { throw Failure.noBoard }
+    let parts = record.split(separator: " ")
+    guard parts.count == 2, let raw = Data(base64Encoded: String(parts[1])) else {
+      throw Channel.Failure.badRecord
+    }
+    try self.init(name: String(parts[0]), peer: raw)
+  }
+
+  init(name: String, peer: Data) throws {
+    guard name.range(of: "^(MiniBridge|DJBridge)-[0-9A-F]{4}$", options: .regularExpression) != nil
+    else { throw Channel.Failure.badRecord }
+    self.name = name
+    board = try P256.KeyAgreement.PublicKey(x963Representation: peer)
     let secret: SecureEnclave.P256.KeyAgreement.PrivateKey
     if let saved = Vault.get(Self.account), let reference = Data(base64Encoded: saved) {
       secret = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: reference)
@@ -23,22 +38,13 @@ struct BridgeIdentity {
       }
     }
     key = secret
-    let phone = documents.appendingPathComponent("BridgePhone.pub")
-    try secret.publicKey.x963Representation.write(
-      to: phone, options: [.atomic, .completeFileProtection])
-    let profile = documents.appendingPathComponent("MiniBridge.pub")
-    let stored = Vault.get("PowerBridge-v2.board")
-    guard let record = stored ?? (try? String(contentsOf: profile, encoding: .utf8)) else {
-      throw Failure.noBoard
-    }
-    let parts = record.split(separator: " ")
-    guard parts.count == 2, parts[0].hasPrefix("MiniBridge-") || parts[0].hasPrefix("DJBridge-"),
-      let pub = Data(base64Encoded: String(parts[1]))
-    else { throw Failure.noBoard }
-    name = String(parts[0])
-    board = try P256.KeyAgreement.PublicKey(x963Representation: pub)
-    if stored == nil { _ = Vault.store(record, for: "PowerBridge-v2.board") }
+    guard publicKey != peer else { throw Channel.Failure.badRecord }
   }
+
+  func persist() -> Bool {
+    Vault.store(name + " " + board.x963Representation.base64EncodedString(), for: Self.boardAccount)
+  }
+
   func channel(_ challenge: Data) throws -> Channel {
     var bytes = [UInt8](repeating: 0, count: 16)
     guard SecRandomCopyBytes(kSecRandomDefault, 16, &bytes) == errSecSuccess else {

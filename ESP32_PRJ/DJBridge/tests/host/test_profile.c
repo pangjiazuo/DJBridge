@@ -68,7 +68,47 @@ esp_err_t nvs_erase_key(nvs_handle_t h, const char *name) {
     memset(i, 0, sizeof(item));
     return ESP_OK;
 }
+// Host integration test: all identities are temporary. No radio or USB device is used.
+static int test_join(void) {
+    assert(link_init() && !link_bound());
+    uint8_t pub[65], challenge[16] = {1}, frame[JOIN_SIZE], other[JOIN_SIZE], out[128];
+    link_identity(pub);
+    assert(fwrite(pub, 1, sizeof pub, stdout) == sizeof pub);
+    fflush(stdout);
+    assert(fread(frame, 1, sizeof frame, stdin) == sizeof frame);
+    assert(fread(other, 1, sizeof other, stdin) == sizeof other);
+    assert(!link_join(challenge, frame, sizeof frame - 1, 500, -40));
+    assert(!link_join(challenge, frame, sizeof frame, JOIN_WINDOW_MS, -40));
+    assert(!link_join(challenge, frame, sizeof frame, 500, -90));
+    assert(!link_join(challenge, frame, sizeof frame, 500, 127));
+    challenge[0] = 2;
+    assert(!link_join(challenge, frame, sizeof frame, 500, -40));
+    challenge[0] = 1;
+    disk_full = true;
+    assert(!link_join(challenge, frame, sizeof frame, 500, -40));
+    disk_full = false;
+    assert(!link_bound() && !lookup(1, "peer"));
+    assert(link_join(challenge, frame, sizeof frame, 500, -40));
+    assert(link_bound() && lookup(1, "peer"));
+    const uint8_t ack[] = "PAIRED\nHELLO 5\n";
+    size_t n = link_write(ack, sizeof ack - 1, out, sizeof out);
+    assert(n == sizeof ack - 1 + 16 && fwrite(out, 1, n, stdout) == n);
+    fflush(stdout);
+    uint8_t cmd[20];
+    assert(fread(cmd, 1, sizeof cmd, stdin) == sizeof cmd);
+    assert(link_read(cmd, sizeof cmd, out, sizeof out) == 4 && !memcmp(out, "scan", 4));
+    link_close();
+    assert(!link_join(challenge, other, sizeof other, 600, -40));
+    assert(!memcmp(lookup(1, "peer")->data, frame + 4, 65));
+    challenge[0] = 3;
+    assert(fread(frame, 1, sizeof frame, stdin) == sizeof frame);
+    assert(link_join(challenge, frame, sizeof frame, JOIN_WINDOW_MS + 1, 127));
+    assert(link_forget() && !link_bound());
+    assert(link_join((uint8_t[16]){1}, other, sizeof other, 1500, -40));
+    return 0;
+}
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "pair-test")) return test_join();
     assert(argc == 3);
     const char *addr = "02:00:00:00:00:01", *addr2 = "02:00:00:00:00:02";
     char key[33] = {0}, other[33] = {0}, check[33];

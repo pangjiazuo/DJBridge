@@ -85,6 +85,7 @@ private struct Dashboard: View {
 struct Devices: View {
   @ObservedObject var bridge: Bridge
   @State private var selected: Port?
+  @State private var binding: Nearby?
   @State private var showDetails = false
   @State private var started = false
   @State private var showLogs = false
@@ -134,6 +135,16 @@ struct Devices: View {
       .sheet(isPresented: $showLogs) { LogsView(log: bridge.log) }
       .sheet(isPresented: $showDetails) { DeviceDetails(bridge: bridge) }
       .alert(
+        "绑定 " + (binding?.name ?? "DJBridge") + "？",
+        isPresented: Binding(get: { binding != nil }, set: { if !$0 { binding = nil } }),
+        presenting: binding
+      ) { item in
+        Button("取消", role: .cancel) {}
+        Button("绑定") { bridge.select(item, bind: true) }
+      } message: { _ in
+        Text("请核对小板名称，把手机靠近小板。绑定后只有这部手机可以连接。")
+      }
+      .alert(
         selected?.question ?? "",
         isPresented: Binding(
           get: { selected != nil }, set: { if !$0 { selected = nil } }
@@ -174,12 +185,14 @@ struct Devices: View {
   private var nearby: some View {
     Section {
       if bridge.phase == .pairing {
-        LabeledContent(bridge.name, value: "正在连接…")
+        LabeledContent(bridge.name, value: bridge.enrolling ? "正在绑定…" : "正在连接…")
       } else {
         ForEach(bridge.nearby) { item in
           LabeledContent {
             if item.matched {
               Button("连接") { bridge.select(item) }.buttonStyle(.borderless)
+            } else if bridge.pairedName == nil && item.name.contains("-") {
+              Button("绑定") { binding = item }.buttonStyle(.borderless)
             } else {
               Text("未绑定")
             }
@@ -207,6 +220,8 @@ struct Devices: View {
     } footer: {
       if !bridge.notice.isEmpty {
         Text(bridge.notice)
+      } else if bridge.pairedName == nil && bridge.phase != .pairing {
+        Text("小板通电后 2 分钟内，在这里点「绑定」。请使用 1.1 或更新的固件。")
       } else if !bridge.nearby.isEmpty && !bridge.nearby.contains(where: { $0.matched }) {
         Text("未发现已绑定的 DJBridge。")
       }

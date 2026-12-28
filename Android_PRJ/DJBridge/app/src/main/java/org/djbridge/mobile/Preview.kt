@@ -53,7 +53,7 @@ fun showPreview(b: Bridge) {
     listOf(
             "ATTACHED5 02:00:00:00:00:01 98",
             "FEATURE 8",
-            "FIRMWARE 1.0 LOG1",
+            "FIRMWARE 1.1 LOG1",
             "TIME 1 ${System.currentTimeMillis()} ${zone()}",
             "RESUMED",
             "LIVE soc=78.00% minutes=116 direction=1 thermal=1 temp=2760 primary=1",

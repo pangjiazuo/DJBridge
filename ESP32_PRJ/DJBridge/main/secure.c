@@ -99,16 +99,15 @@ static bool aes(psa_key_id_t *id, const uint8_t *key, psa_key_usage_t use) {
     psa_reset_key_attributes(&a);
     return ok;
 }
-bool link_open(const uint8_t challenge[16], const uint8_t client[16]) {
+static bool open_peer(const uint8_t peer[65], const uint8_t challenge[16],
+                      const uint8_t client[16]) {
     link_close();
-    if (!bound)
-        return false;
     uint8_t salt[32], secret[32], keys[64];
     memcpy(salt, challenge, 16);
     memcpy(salt + 16, client, 16);
     static const uint8_t info[] = "PowerBridge/2";
     psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
-    bool ok = agree(remote, secret) &&
+    bool ok = agree(peer, secret) &&
               psa_key_derivation_setup(&op, PSA_ALG_HKDF(PSA_ALG_SHA_256)) == PSA_SUCCESS &&
               psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SALT, salt,
                                              sizeof salt) == PSA_SUCCESS &&
@@ -121,6 +120,34 @@ bool link_open(const uint8_t challenge[16], const uint8_t client[16]) {
     psa_key_derivation_abort(&op);
     erase_bytes(secret, sizeof secret);
     erase_bytes(keys, sizeof keys);
+    if (!ok)
+        link_close();
+    return ok;
+}
+bool link_open(const uint8_t challenge[16], const uint8_t client[16]) {
+    if (!bound) {
+        link_close();
+        return false;
+    }
+    return open_peer(remote, challenge, client);
+}
+
+// JOIN | phone public key (65) | client random (16) | sealed "pair1" (21).
+// Only persist after proof of possession against this connection's fresh challenge.
+// Retrying with the original phone is safe even if its first acknowledgement was lost.
+bool link_join(const uint8_t challenge[16], const uint8_t *frame, size_t size,
+               uint64_t uptime_ms, int rssi) {
+    if (size != JOIN_SIZE || memcmp(frame, "JOIN", 4))
+        return false;
+    const uint8_t *peer = frame + 4;
+    if (bound ? memcmp(peer, remote, 65) != 0
+              : uptime_ms >= JOIN_WINDOW_MS || rssi < -60 || rssi >= 0)
+        return false;
+    uint8_t proof[16] = {0};
+    bool ok = memcmp(peer, pub, 65) != 0 && open_peer(peer, challenge, frame + 69) &&
+              link_read(frame + 85, size - 85, proof, sizeof proof) == 5 &&
+              memcmp(proof, "pair1", 5) == 0 && link_bind(peer);
+    erase_bytes(proof, sizeof proof);
     if (!ok)
         link_close();
     return ok;

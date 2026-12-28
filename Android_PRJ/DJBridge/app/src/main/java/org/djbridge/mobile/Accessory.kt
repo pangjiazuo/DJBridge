@@ -14,7 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.*
 
-/** The OS association is optional and independent of the authenticated USB enrollment. */
+/** The OS association is optional and independent of the app pairing. */
 @RequiresApi(31)
 class PresenceService : CompanionDeviceService() {
     override fun onDeviceAppeared(address: String) {

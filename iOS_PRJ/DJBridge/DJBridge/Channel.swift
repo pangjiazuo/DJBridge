@@ -43,3 +43,26 @@ struct Channel {
     return value
   }
 }
+
+// The public key is provisional until the board confirms it over the new channel.
+struct PairOffer {
+  let key: Data
+  let claimed: Bool
+  let expired: Bool
+
+  init(_ value: Data) throws {
+    guard value.count == 70, value.prefix(4) == Data("DJ/1".utf8),
+      let state = value.dropFirst(4).first, state <= 2, value.suffix(65).first == 4
+    else { throw Channel.Failure.badRecord }
+    key = Data(value.suffix(65))
+    claimed = state == 1
+    expired = state == 2
+  }
+
+  static func request(publicKey: Data, channel: inout Channel) throws -> Data {
+    guard publicKey.count == 65, publicKey.first == 4 else { throw Channel.Failure.badRecord }
+    let proof = try channel.encode(Data("pair1".utf8))
+    guard proof.count == 37 else { throw Channel.Failure.badRecord }
+    return Data("JOIN".utf8) + publicKey + proof
+  }
+}

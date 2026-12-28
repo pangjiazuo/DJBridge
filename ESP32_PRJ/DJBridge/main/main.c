@@ -1,4 +1,4 @@
-/* Power Mini Bridge: station central + authenticated iPhone peripheral. */
+/* Power Mini Bridge: station central + authenticated phone peripheral. */
 #include "boardlog.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
@@ -63,6 +63,21 @@ static const ble_uuid128_t command_id = BLE_UUID128_INIT(
 static const ble_uuid128_t event_id = BLE_UUID128_INIT(
     0x03, 0xa0, 0x08, 0x1e, 0x42, 0x7a, 0xb1, 0xb8, 0xfd, 0x41, 0x24, 0x39, 0x11, 0x02, 0x59, 0xc3);
 
+static const ble_uuid128_t enrollment_id = BLE_UUID128_INIT(
+    0x04, 0xa0, 0x08, 0x1e, 0x42, 0x7a, 0xb1, 0xb8, 0xfd, 0x41, 0x24, 0x39, 0x11, 0x02, 0x59, 0xc3);
+// Immutable after initialization. The NimBLE task never accesses PSA keys or NVS.
+static uint8_t board_public[65];
+static atomic_bool claimed;
+static int enrollment_access(uint16_t h, uint16_t handle, struct ble_gatt_access_ctxt *ctxt,
+                             void *arg) {
+    if (h != atomic_load(&mobile) || ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR)
+        return BLE_ATT_ERR_READ_NOT_PERMITTED;
+    uint8_t offer[70] = {'D', 'J', '/', '1'};
+    offer[4] = atomic_load(&claimed) ? 1 : now_ms() >= JOIN_WINDOW_MS ? 2 : 0;
+    memcpy(offer + 5, board_public, 65);
+    return os_mbuf_append(ctxt->om, offer, sizeof offer) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
+}
+
 static bool trusted(uint16_t h) {
     unsigned v = atomic_load(&verified);
     return v && v == atomic_load(&generation) && h != NO_LINK && h == atomic_load(&mobile);
@@ -95,6 +110,7 @@ static const struct ble_gatt_svc_def services[] = {
               .access_cb = phone_access,
               .val_handle = &outbound,
               .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ},
+             {.uuid = &enrollment_id.u, .access_cb = enrollment_access, .flags = BLE_GATT_CHR_F_READ},
              {0}}},
     {0}};
 static void usb_line(const char *text) {
@@ -265,31 +281,6 @@ static bool maintenance(const char *cmd) {
                  atomic_load(&conn) != NO_LINK, link_bound(), (unsigned)atomic_load(&connections),
                  scans, seen);
         usb_line(buf);
-    } else if (!strcmp(cmd, "identity")) {
-        uint8_t pub[65];
-        link_identity(pub);
-        char msg[140] = "PUB ";
-        for (size_t i = 0; i < 65; i++)
-            snprintf(msg + 4 + i * 2, 3, "%02x", pub[i]);
-        usb_line(msg);
-    } else if (!strncmp(cmd, "bind ", 5) && strlen(cmd) == 135 && atomic_load(&mobile) == NO_LINK) {
-        uint8_t pub[65];
-        for (size_t i = 0; i < 65; i++) {
-            unsigned b;
-            if (sscanf(cmd + 5 + 2 * i, "%2x", &b) != 1) {
-                usb_line("INVALID");
-                return true;
-            }
-            pub[i] = b;
-        }
-        usb_line(link_bind(pub) ? "BOUND" : "REJECTED");
-    } else if (!strcmp(cmd, "forget-phone") && atomic_load(&mobile) == NO_LINK) {
-        if (link_forget()) {
-            atomic_store(&keep_alive, false);
-            usb_line("FORGOTTEN");
-            atomic_store(&failed, true);
-        } else
-            usb_line("ERROR clearing phone");
     } else
         return false;
     return true;
@@ -672,25 +663,37 @@ static void process_phone(event *e) {
         return;
     bool initial = !trusted(h);
     uint8_t plain[150] = {0};
-    size_t skip = initial ? 16 : 0;
+    bool joining = initial && e->len == JOIN_SIZE;
     if (initial) {
-        if (attempted == e->token || e->len != 37)
+        if (attempted == e->token)
             goto reject;
         attempted = e->token;
-        if (!link_open(e->challenge, e->data))
+    }
+    if (joining) {
+        int8_t signal = 127;
+        if (!link_bound() && ble_gap_conn_rssi(h, &signal) != 0)
+            goto reject;
+        if (e->token != atomic_load(&generation) || h != atomic_load(&mobile) ||
+            !link_join(e->challenge, e->data, e->len, now_ms(), signal))
+            goto reject;
+        atomic_store(&claimed, true);
+        memcpy(plain, "hello", 6);
+    } else {
+        size_t skip = initial ? 16 : 0;
+        if (initial && (e->len != 37 || !link_open(e->challenge, e->data)))
+            goto reject;
+        size_t n = link_read(e->data + skip, e->len - skip, plain, sizeof plain - 1);
+        if (!n)
+            goto reject;
+        for (size_t i = 0; i < n; i++)
+            if (plain[i] < 32 || plain[i] > 126)
+                goto reject;
+        if (initial && strcmp((char *)plain, "hello"))
             goto reject;
     }
-    size_t n = link_read(e->data + skip, e->len - skip, plain, sizeof plain - 1);
-    if (!n)
+    if (e->token != atomic_load(&generation) || h != atomic_load(&mobile))
         goto reject;
-    for (size_t i = 0; i < n; i++)
-        if (plain[i] < 32 || plain[i] > 126)
-            goto reject;
     if (initial) {
-        if (strcmp((char *)plain, "hello"))
-            goto reject;
-        if (e->token != atomic_load(&generation) || h != atomic_load(&mobile))
-            goto reject;
         atomic_store(&verified, e->token);
         if (logged_phone && logged_phone != e->token)
             BOARD_NOTE(BL_PHONE_OFF, 0, 0);
@@ -698,6 +701,27 @@ static void process_phone(event *e) {
         BOARD_NOTE(BL_PHONE, 0, 0);
         memset(staged, 0, sizeof staged);
         usb_line("PHONE SECURE");
+        if (joining)
+            line("PAIRED");
+    }
+    // Only the authenticated owner can release a board. Pre-seal the final response
+    // because forgetting the owner destroys the session keys. Never send it on failure.
+    if (!initial && trusted(h) && !strcmp((char *)plain, "release-phone")) {
+        // Terminate any partial telemetry line already sent before the release.
+        const uint8_t ack[] = "\nPHONE RELEASED\n";
+        uint8_t sealed[48];
+        size_t n = link_write(ack, sizeof ack - 1, sealed, sizeof sealed);
+        if (!n)
+            goto reject;
+        bool cleared = link_forget();
+        if (cleared && e->token == atomic_load(&generation) && trusted(h)) {
+            struct os_mbuf *om = ble_hs_mbuf_from_flat(sealed, n);
+            if (om)
+                ble_gatts_notify_custom(h, outbound, om);
+        }
+        atomic_store(&verified, 0);
+        vTaskDelay(pdMS_TO_TICKS(650));
+        esp_restart();
     }
     if (trusted(h) && !atomic_load(&failed))
         command((char *)plain);
@@ -718,6 +742,8 @@ static void handle(event *e) {
             usb_line("ERROR identity init");
             return;
         }
+        link_identity(board_public);
+        atomic_store(&claimed, link_bound());
         boot_state();
         BOARD_NOTE(BL_RESTORE, autom.cfg.n, atomic_load(&keep_alive));
         net_restore();

@@ -6,6 +6,8 @@ struct BridgeSettings: View {
   @State private var boardFile: BoardLogFile?
   @State private var cleanup: BoardLogFile?
   @State private var exportFailed = false
+  @State private var confirmRelease = false
+  @State private var confirmForget = false
   @AppStorage("dj.showMeters") private var showMeters = true
   @AppStorage("dj.showEstimate") private var showEstimate = true
   var body: some View {
@@ -33,6 +35,26 @@ struct BridgeSettings: View {
             }
           }
         }.disabled(bridge.boardVersion == nil || bridge.readingBoardLog || bridge.simulated)
+      }
+      Section {
+        LabeledContent("手机绑定", value: bridge.pairedName ?? "未绑定")
+        if bridge.pairedName != nil && !bridge.simulated {
+          if bridge.bridgeConnected {
+            Button(bridge.releasing ? "正在解绑…" : "解除绑定", role: .destructive) {
+              confirmRelease = true
+            }.disabled(!bridge.supportsPairing || bridge.releasing)
+          } else if bridge.phase == .idle {
+            Button("仅忘记本机记录", role: .destructive) { confirmForget = true }
+          }
+        }
+      } footer: {
+        if bridge.pairedName == nil {
+          Text("小板通电后，在首页搜索并点「绑定」。")
+        } else if bridge.bridgeConnected && !bridge.supportsPairing {
+          Text("请先升级小板固件至 1.1。")
+        } else {
+          Text("换机前，用原手机连接小板并解除绑定。小板重启后，用新手机搜索绑定。")
+        }
       }
       Section("自动化") {
         Toggle("失败通知", isOn: $bridge.alertFailures)
@@ -74,6 +96,18 @@ struct BridgeSettings: View {
       }
     }
     .navigationTitle("设置")
+    .alert("解除手机绑定？", isPresented: $confirmRelease) {
+      Button("取消", role: .cancel) {}
+      Button("解除绑定", role: .destructive) { bridge.releaseBoard() }
+    } message: {
+      Text("将删除小板上的电源授权、自动化、校时网络和历史记录。此操作无法撤销。")
+    }
+    .alert("仅忘记本机记录？", isPresented: $confirmForget) {
+      Button("取消", role: .cancel) {}
+      Button("忘记", role: .destructive) { bridge.clearLocalBinding() }
+    } message: {
+      Text("此操作不会解除小板上的绑定，换机请先用本机连接小板并解除绑定。")
+    }
     .sheet(
       item: $boardFile,
       onDismiss: {

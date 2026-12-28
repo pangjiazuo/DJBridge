@@ -3,7 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Local physical setup exchanges uncompressed P-256 public keys only.
+// BLE enrollment uses the same identity and authenticated channel as reconnects.
+#define JOIN_SIZE 106
+#define JOIN_WINDOW_MS 120000
+bool link_join(const uint8_t challenge[16], const uint8_t *frame, size_t size,
+               uint64_t uptime_ms, int rssi);
 bool link_init(void);
 void link_identity(uint8_t out[65]);
 bool link_bind(const uint8_t peer[65]);

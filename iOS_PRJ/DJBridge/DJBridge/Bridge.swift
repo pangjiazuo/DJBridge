@@ -6,6 +6,8 @@ private let serviceID = CBUUID(string: "C3590211-3924-41FD-B8B1-7A421E08A001")
 private let writeID = CBUUID(string: "C3590211-3924-41FD-B8B1-7A421E08A002")
 private let readID = CBUUID(string: "C3590211-3924-41FD-B8B1-7A421E08A003")
 
+private let pairID = CBUUID(string: "C3590211-3924-41FD-B8B1-7A421E08A004")
+
 enum Vault {
   static func query(_ id: String) -> [String: Any] {
     [
@@ -212,13 +214,19 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     else { return nil }
     return String(preferred.suffix(17))
   }
-  private var identity: BridgeIdentity?
+  @Published private var identity: BridgeIdentity?
+  var pairedName: String? { identity?.name }
+  @Published private(set) var enrolling = false
+  @Published private(set) var releasing = false
+  @Published private(set) var supportsPairing = false
+  private var candidate: BridgeIdentity?
+  private var alreadyClaimed = false
+  private var releaseDeadline: DispatchWorkItem?
   private var channel: Channel?
   let log = EventLog()
   private var updates = [UUID: TimeInterval]()
   private var receivedLive = false
   private var manualStop = false
-  private let enrollment = ProcessInfo.processInfo.arguments.contains("--pb-register")
 
   private var manager: CBCentralManager?
   private var restoredPeer: CBPeripheral?
@@ -244,7 +252,6 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
   }
   func prepareRestoration() {
     #if os(iOS)
-      guard !enrollment else { return }
       unlockObserver = NotificationCenter.default.addObserver(
         forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil,
         queue: .main
@@ -362,7 +369,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         v6 = true
         v7 = true
         v8 = true
-        boardVersion = "1.0"
+        boardVersion = "1.1"
         clockTime = Date()
         clockSource = 1
         batteryInfo = ["minutes": 116, "direction": 1, "thermal": 1, "temp": 2760, "primary": 1]
@@ -493,10 +500,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
       log.record(.board, "无法读取手机身份")
       return
     }
-    if enrollment {
-      notice = "正在绑定…"
-      return
-    }
+    if identity == nil { automatic = false }
     nearby = []
     updates.removeAll()
     phase = .browsing
@@ -570,11 +574,15 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
       select(item, restoring: true)
     }
   }
-  func select(_ item: Nearby, restoring: Bool = false) {
+  func select(_ item: Nearby, restoring: Bool = false, bind: Bool = false) {
     guard phase == .idle || phase == .browsing,
-      let current = nearby.first(where: { $0.id == item.id }), current.matched,
-      identity != nil, let peripheral = current.peripheral
+      let current = nearby.first(where: { $0.id == item.id }), current.name == item.name,
+      let peripheral = current.peripheral
     else { return }
+    if bind {
+      guard !restoring, !current.matched, identity == nil, current.name.contains("-") else { return }
+    } else if !current.matched || identity == nil { return }
+    enrolling = bind
     if phase == .browsing { endSearch() }
     guard manager?.state == .poweredOn else {
       close("请打开蓝牙。")
@@ -606,7 +614,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
       close("未找到 DJBridge 服务。")
       return
     }
-    peripheral.discoverCharacteristics([writeID, readID], for: s)
+    peripheral.discoverCharacteristics([writeID, readID, pairID], for: s)
   }
   func peripheral(
     _ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?
@@ -627,18 +635,44 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
       .radio, "已发现读写特征，最大写入字节数", number: peripheral.maximumWriteValueLength(for: .withResponse))
     tx = write
     rx = read
-    peripheral.readValue(for: read)
+    let pair = service.characteristics?.first { $0.uuid == pairID && $0.properties.contains(.read) }
+    supportsPairing = pair != nil
+    if enrolling {
+      guard let pair else {
+        close("请先将 ESP32-C3 固件升级到 1.1 或更高版本。")
+        return
+      }
+      peripheral.readValue(for: pair)
+    } else {
+      peripheral.readValue(for: read)
+    }
   }
   func peripheral(
     _ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?
   ) {
-    guard peripheral === device, characteristic.uuid == readID else { return }
+    guard peripheral === device else { return }
+    if characteristic.uuid == pairID {
+      guard enrolling, phase == .pairing, candidate == nil, let rx, error == nil,
+        let data = characteristic.value, let offer = try? PairOffer(data)
+      else { close("未能读取绑定信息。"); return }
+      if offer.expired {
+        close("绑定时间已过，请重新给小板通电，2 分钟内完成绑定。")
+        return
+      }
+      alreadyClaimed = offer.claimed
+      do {
+        candidate = try BridgeIdentity(name: name, peer: offer.key)
+        peripheral.readValue(for: rx)
+      } catch { close("无法建立手机身份，请解锁后重试。") }
+      return
+    }
+    guard characteristic.uuid == readID else { return }
     guard error == nil, let value = characteristic.value else {
       close("读取失败，请重新连接。")
       return
     }
     if phase == .pairing && channel == nil {
-      guard let identity, value.count == 20, value.prefix(4) == Data("MB/2".utf8) else {
+      guard let identity = enrolling ? candidate : self.identity, value.count == 20, value.prefix(4) == Data("MB/2".utf8) else {
         close("DJBridge 版本不匹配。")
         return
       }
@@ -655,7 +689,25 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
       close("DJBridge 验证失败。")
       return
     }
-    for line in messages where device != nil { handle(line) }
+    for line in messages where device != nil {
+      if enrolling {
+        guard line == "PAIRED", let candidate, candidate.persist() else {
+          close("未能保存绑定，请解锁并重新绑定。")
+          return
+        }
+        identity = candidate
+        self.candidate = nil
+        enrolling = false
+        message = "已绑定 " + name
+        log.record(.board, "蓝牙绑定成功")
+      } else if releasing {
+        if line == "PHONE RELEASED" {
+          close()
+          clearLocalBinding()
+          return
+        }
+      } else { handle(line) }
+    }
   }
   func peripheral(
     _ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
@@ -668,7 +720,16 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     }
     if phase == .pairing && channel != nil {
       log.record(.radio, "已订阅通知")
-      send("hello")
+      if enrolling {
+        guard let candidate, let tx, var active = channel,
+          let frame = try? PairOffer.request(publicKey: candidate.publicKey, channel: &active),
+          frame.count <= peripheral.maximumWriteValueLength(for: .withResponse)
+        else { close("蓝牙传输长度不足，请重新连接。"); return }
+        channel = active
+        peripheral.writeValue(frame, for: tx, type: .withResponse)
+      } else {
+        send("hello")
+      }
       timer(8, "DJBridge 未响应。")
     }
   }
@@ -695,6 +756,14 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
   ) {
     guard device === p else { return }
     if let error { log.record(.radio, "断开错误码", number: (error as NSError).code) }
+    if releasing {
+      close("未收到解绑确认，请重新连接后核对。")
+      return
+    }
+    if enrolling {
+      close(alreadyClaimed ? "小板已绑定其他手机，请用原手机解除绑定。" : "绑定失败，请把手机靠近小板后重试。")
+      return
+    }
     if autoConnect && !manualStop && !blocked && !forgetting && identity != nil
       && p.identifier == lastBoard && central.state == .poweredOn
     {
@@ -714,7 +783,37 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
       close("连接失败，请重试。")
     }
   }
+  func releaseBoard() {
+    guard bridgeConnected, !simulated, supportsPairing, !releasing else { return }
+    manualStop = true
+    releasing = true
+    let deadline = DispatchWorkItem { [weak self] in
+      if self?.releasing == true { self?.close("解绑未确认，请重连后核对。") }
+    }
+    releaseDeadline = deadline
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: deadline)
+    send("release-phone")
+  }
+  func clearLocalBinding() {
+    guard phase == .idle, !simulated else { return }
+    guard Vault.remove(BridgeIdentity.boardAccount) else {
+      message = "清除失败，请解锁后重试。"
+      return
+    }
+    if let last = UserDefaults.standard.string(forKey: lastKey) {
+      UserDefaults.standard.removeObject(forKey: "dj.rules." + last)
+      UserDefaults.standard.removeObject(forKey: "local.dj.rules." + last)
+      _ = Vault.remove(last)
+    }
+    UserDefaults.standard.removeObject(forKey: lastKey)
+    UserDefaults.standard.removeObject(forKey: "dj.model")
+    identity = nil
+    restoredPeer = nil
+    nearby = []
+    notice = "已移除手机绑定记录。"
+  }
   private func send(_ command: String) {
+    if releasing && command != "release-phone" { return }
     guard let data = try? channel?.encode(Data(command.utf8)), let device, let tx,
       device.state == .connected,
       data.count <= device.maximumWriteValueLength(for: .withResponse)
@@ -795,6 +894,13 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     device = nil
     old?.delegate = nil
     if let old, manager?.state == .poweredOn { manager?.cancelPeripheralConnection(old) }
+    enrolling = false
+    releasing = false
+    releaseDeadline?.cancel()
+    releaseDeadline = nil
+    candidate = nil
+    alreadyClaimed = false
+    supportsPairing = false
     tx = nil
     rx = nil
     channel = nil

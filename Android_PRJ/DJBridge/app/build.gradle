@@ -10,9 +10,9 @@ android {
         applicationId 'org.djbridge.mobile'
         minSdk 29
         targetSdk 36
-        versionCode 13
+        versionCode 14
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        versionName '1.9.1'
+        versionName '1.10.0'
     }
     buildFeatures {
         compose true

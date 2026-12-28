@@ -77,38 +77,37 @@ fun Settings(b: Bridge, s: Session?, go: (Page) -> Unit) {
 }
 
 @Composable
-fun Pairing(activity: MainActivity, b: Bridge) {
+fun Pairing(b: Bridge, home: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
-    Group("DJBridge", "请用 USB 数据线将 ESP32-C3 直接接到支持 OTG 的手机上。绑定成功后改用蓝牙连接。") {
+    var forget by remember { mutableStateOf(false) }
+    val connected = b.session?.boardConnected == true
+    Group("DJBridge") {
         Label("当前绑定", b.paired ?: "未绑定")
         DividerLine()
-        Action(
-            if (activity.enrolling) "正在绑定…" else "通过 USB 绑定",
-            !activity.enrolling && b.session == null,
-            busy = activity.enrolling,
-        ) {
-            confirm = true
+        if (b.paired == null) Action("到首页搜索绑定") { home() }
+        else if (connected) {
+            Action("解除绑定", b.supportsPairing && !b.releasing && !b.preview,
+                destructive = true, busy = b.releasing) { confirm = true }
+        } else Action("到首页连接小板") { home() }
+    }
+    if (b.paired != null) {
+        Foot(if (connected && !b.supportsPairing) "请先升级小板固件至 1.1。"
+             else "换机前，用原手机连接小板并解除绑定。小板重启后，用新手机搜索绑定。")
+        if (b.session == null) {
+            Group { Action("仅忘记本机记录", destructive = true) { forget = true } }
         }
     }
-    if (b.session != null) Foot("请先在设备信息中断开蓝牙连接。")
-    Group("换机") {
-        Cell {
-            Text(
-                "每块 DJBridge 只能绑定一部手机。清除旧绑定会同时删除板上的电源授权、自动化和历史。请先记录需要保留的设置。",
-                fontSize = 15.sp,
-                lineHeight = 23.sp,
-            )
-        }
-    }
-    if (confirm)
-        Confirm(
-            "绑定连接的 DJBridge？",
-            "将通过 USB 交换公钥。此操作不会清除板上已有的手机绑定。",
-            "绑定",
-            dismiss = { confirm = false },
-        ) {
+    if (confirm && connected)
+        Confirm("解除手机绑定？", "将删除小板上的电源授权、自动化、校时网络和历史记录。此操作无法撤销。",
+            "解除绑定", danger = true, dismiss = { confirm = false }) {
             confirm = false
-            activity.bindBoard()
+            b.releaseBoard()
+        }
+    if (forget)
+        Confirm("仅忘记本机记录？", "此操作不会解除小板上的绑定，换机请先用本机连接小板并解除绑定。",
+            "忘记", danger = true, dismiss = { forget = false }) {
+            forget = false
+            b.clearLocal()
         }
 }
 
