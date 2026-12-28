@@ -1,35 +1,83 @@
-# DJBridge
+# DJBridge · 大疆户外电源自动化
 
-用一块 ESP32-C3 小板，把手机和 DJI 户外电源连起来。打开 App 就能看电量、看功率、开关支持的端口。比如想让 USB 口每晚 11 点关闭，把任务存到板子里就行。只要板子有电、能连上电源，手机离开也能执行。
+**每晚 10 点自动关营地灯，电量降到 20% 就关 USB，带着蓝牙设备回到帐篷时，电源上的照明灯自动亮起。**
 
-**[下载 App、固件和 iPhone 绑定工具](https://github.com/pangjiazuo/DJBridge/releases/latest)**
+做 DJBridge，是想补上 DJI Home 里缺少的自定义自动化。用安卓手机或 iPhone 设好「什么时候做、做什么」，把任务存到一块 ESP32-C3 小板上。只要小板有电、能通过蓝牙连上电源，**手机带走了，甚至关机了，任务也照常执行。**
 
-## 先给小板刷固件
+**[下载 App 和固件](https://github.com/pangjiazuo/DJBridge/releases/latest)** · [第一次使用](#第一次使用) · [自己编译](BUILD.md)
 
-准备一块 **ESP32-C3，4 MB 闪存，带原生 USB 接口** 的开发板和一根能传数据的 USB 线。固件只刷到小板上，别刷到 DJI 电源上。
+<p align="center">
+  <img src="docs/ios/automation.png" width="31%" alt="iPhone 自动化列表，展示低电量、上电、定时和蓝牙开关灯任务">
+  <img src="docs/ios/editor.png" width="31%" alt="编辑任务，电量降至 20% 时关闭 USB-C 1">
+  <img src="docs/ios/home.png" width="31%" alt="iPhone 电源首页，查看电量、功率和各个端口的状态">
+</p>
+<p align="center"><sub>iPhone 模拟器预览 · 自动化列表、任务编辑和电源首页</sub></p>
 
-打开乐鑫 Flash Download Tool，芯片选 ESP32-C3，模式选 DIO，频率选 80 MHz，容量选 4 MB。下面两行**只选一行**，勾选文件，填好地址，选对串口后点 START。完成后重启小板。
+## 能设哪些自动化？
 
-| 你的情况 | 下载哪个文件 | 烧录地址 |
+| 什么时候 | 可以让电源做什么 |
+| --- | --- |
+| **定时**，每天或指定星期几 | 每晚 22:00 关闭接着营地灯的 USB-A 1 |
+| **电量**升到或降到指定百分比 | 电量降到 20% 就关 USB-C 1，充回 80% 再开 |
+| **输入或输出功率**升到或降到指定瓦数 | 太阳能输入升到 100 W 时，打开给充电宝供电的 USB-C 口 |
+| **小板每次通电启动** | 连上电源后自动打开 USB-C 2 |
+| **附近出现或找不到指定蓝牙设备** | 发现名叫 `Camp` 的蓝牙设备就打开电源照明灯，离开后关灯 |
+| **附近出现或找不到指定 Wi-Fi** | 扫到家里的 2.4 GHz Wi-Fi 就关掉车充输出，无需连接这个网络 |
+
+一块小板最多存 **6 条任务**。一条任务管一个动作，自动开和自动关分别设一条。能选哪些端口、有没有照明灯，取决于电源型号。
+
+## 试着设一条「电量低了，自动关 USB」
+
+1. 连上电源，打开「自动化」，点右上角的「＋」。
+2. 在「如果」里选「电量降至」，设成 **20%**。
+3. 在「就执行」里选 **USB-C 1**，状态选「关闭」。
+4. 打开「启用」，点「保存」。看到「已保存到 DJBridge」就可以断开手机了。
+
+电量从 21% 降到 20% 时会执行一次。如果刚连上电源时已经是 18%，小板会先记下这个数，不会立刻关掉端口。功率条件也是这样。
+
+<details>
+<summary>定时、附近设备和执行失败，有哪些要注意的？</summary>
+
+- **定时**　小板彻底断电后，需要用手机同步时间，或配置 2.4 GHz Wi-Fi 自动校时。错过的定时任务不会补执行。
+- **蓝牙和 Wi-Fi**　由小板按名称扫描。第一次扫到就算出现，之后连续两轮都没扫到才算消失。同名设备无法区分，信号遮挡也可能影响判断。
+- **执行失败**　小板会再读一次端口状态。没确认成功会自动重试，最多再试 10 次。下次连上手机，可在「设置 → 失败记录」里查看。
+
+</details>
+
+## 第一次使用
+
+### 1. 给小板刷固件
+
+准备一块 **4 MB 闪存、带原生 USB 接口的 ESP32-C3 开发板**和一根 USB 数据线。[下载固件](https://github.com/pangjiazuo/DJBridge/releases/latest)，只刷到开发板上，不用改动 DJI 电源。
+
+乐鑫 Flash Download Tool 选 **ESP32-C3 / DIO / 80 MHz / 4 MB**。下面两个文件只选一个，勾选文件、填好地址、选对串口，点 START。完成后重启小板。
+
+| 你的情况 | 选哪个 BIN | 烧录地址 |
 | --- | --- | --- |
-| 第一次刷 DJBridge | 文件名带 `full` 的 BIN，含引导程序、分区表和应用 | `0x0000` |
-| 已刷过 DJBridge，分区表与本项目一致 | 文件名带 `app` 的 BIN，只更新应用 | `0x10000` |
+| 首次使用 | 文件名带 `full`，含引导程序、分区表和应用 | `0x0000` |
+| 已刷过 DJBridge，分区表与本项目一致 | 文件名带 `app`，只更新应用 | `0x10000` |
 
 **升级别点 ERASE。** 整片擦除会丢失手机绑定、电源授权和自动化任务。
 
-## 再把手机连上
+### 2. 绑定手机
 
-- **安卓 10 及以上**　安装 APK。用 USB 数据线把板子直连支持 OTG 的手机，点首页「绑定手机」，允许 USB 访问。
-- **iPhone，iOS 17 及以上**　IPA 未签名，需要自己签名安装。首次绑定要用装有 Xcode 的 Mac，同时连接 iPhone 和小板，运行 [绑定工具](ESP32_PRJ/DJBridge/Service)。推荐直接用 Xcode 安装，方便首次绑定。
+- **安卓 10 及以上**　安装 APK。用 USB 数据线把小板直连支持 OTG 的手机，点首页「绑定手机」，允许 USB 访问。
+- **iPhone，iOS 17 及以上**　IPA 未签名，需要自行签名安装。首次绑定要用装有 Xcode 的 Mac，同时连接 iPhone 和小板，运行 [绑定工具](ESP32_PRJ/DJBridge/Service)。推荐用 Xcode 安装到手机。
 
-绑定后给板子持续供电，打开手机蓝牙，在 App 里连接 `DJBridge-xxxx`。先断开 DJI Home 对电源的蓝牙连接，再选择自己的电源，按提示授权。授权后就可以查看电量、开关端口和设置自动化了。
+一块板只绑一部手机。换手机、换应用标识或重装前，请保留原来的 App 和绑定。**清除旧配对也会删除板上的电源授权、任务和历史。**
 
-一块板只绑一部手机。换手机、换应用标识或重装前，请保留原来的 App 和绑定。**清除旧配对也会删除板上的电源授权、任务和历史。** 板子彻底断电后，定时任务需要用手机或 2.4 GHz Wi-Fi 重新校时。
+### 3. 连接电源
 
-## 可以用哪些电源
+给小板持续供电，打开手机蓝牙，在 App 里连接 `DJBridge-xxxx`。先断开 DJI Home 对电源的蓝牙连接，再选自己的电源，按提示把授权保存到小板。现在就可以添加自动化了。首页还可以查看电量和功率，手动开关端口。
 
-主要适配 Power 1000 Mini。Power 1000 V2、Power 2000、Power Auro 2000 Elite 也有对应代码，尚未逐台实测。初代 Power 1000 仅能识别。可控制的端口以设备实际返回为准。
+## 兼容情况
 
-这是非官方项目。账号功能参考 [ha-dji-power-ble](https://github.com/zuyan9/ha-dji-power-ble)。请只连接自己的设备，别把密码、验证码或设备凭据贴到 Issues 里。
+主要适配 Power 1000 Mini。Power 1000 V2、Power 2000、Power Auro 2000 Elite 已有对应代码，尚未逐台实测。初代 Power 1000 仅能识别。
 
-[安卓源码](Android_PRJ/DJBridge) · [iOS 源码](iOS_PRJ/DJBridge) · [固件源码](ESP32_PRJ/DJBridge) · [编译说明](BUILD.md)
+## 源码与许可
+
+[安卓](Android_PRJ/DJBridge) · [iOS](iOS_PRJ/DJBridge) · [ESP32-C3 固件](ESP32_PRJ/DJBridge) · [编译说明](BUILD.md)
+
+DJBridge 是非官方项目，采用 [GPL-3.0](LICENSE) 开源。第三方代码保留原有许可。账号功能参考 [ha-dji-power-ble](https://github.com/zuyan9/ha-dji-power-ble)，见 [Android 许可](Android_PRJ/DJBridge/LICENSE.upstream) 和 [iOS 许可](iOS_PRJ/DJBridge/Account/LICENSE.upstream)。
+
+请只连接自己的设备，别把密码、验证码或设备凭据贴到 Issues 里。
